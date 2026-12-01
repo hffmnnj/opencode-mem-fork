@@ -426,6 +426,14 @@ const lookupsBeforeLaterGreeting = lookupCount;
 await host.prompt("greeting", "Good morning!", "msg-greet-3");
 output.laterGreetingRecall = await host.context("greeting");
 output.laterGreetingLookups = lookupCount - lookupsBeforeLaterGreeting;
+const savedMemories = memories;
+memories = [];
+await host.prompt("empty-first", "find something unmatched", "msg-empty-first");
+memories = savedMemories;
+const lookupsBeforeEmptyGreeting = lookupCount;
+await host.prompt("empty-first", "Hello!", "msg-empty-greet");
+output.emptyGreetingContext = await host.context("empty-first");
+output.emptyGreetingLookups = lookupCount - lookupsBeforeEmptyGreeting;
 // Explicit search keeps the evidence payload the lean recall block omits.
 memories = [
   {

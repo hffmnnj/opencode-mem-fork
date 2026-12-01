@@ -202,7 +202,7 @@ export async function registerV2Adapter(
         // In V1, the first injected part remains in history. V2 system parts
         // exist only for one request, so retain that context across user turns.
         if (memoryContext.refreshOnPrompt()) contexts.delete(event.sessionID);
-        if (!contexts.get(event.sessionID)) {
+        if (!contexts.has(event.sessionID)) {
           const context = await memoryContext.load(event.sessionID, original.text);
           if (
             synchronizeContextConfiguration() === generation &&

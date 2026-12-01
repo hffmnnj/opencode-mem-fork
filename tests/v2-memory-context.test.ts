@@ -241,5 +241,7 @@ describe("lean automatic recall", () => {
     expect(result.greetingRecall[0]).toContain("deployment runbook lives in ops/runbook.md");
     expect(result.laterGreetingRecall).toEqual(result.greetingRecall);
     expect(result.laterGreetingLookups).toBe(0);
+    expect(result.emptyGreetingContext).toEqual([]);
+    expect(result.emptyGreetingLookups).toBe(0);
   });
 });

@@ -879,12 +879,17 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
       refreshOnPrompt: () => CONFIG.chatMessage.injectOn === "always",
       deferPrompt: async (sessionID: string, text: string) => {
         if (
+          CONFIG.chatMessage.injectOn === "always" ||
           !/^(?:hi|hey|hello|good morning|good afternoon|good evening)[.!?]*$/i.test(text.trim())
         ) {
           return false;
         }
-        const response = await ctx.client.session.messages({ path: { id: sessionID } });
-        return response.data?.every(({ info }) => info.role !== "assistant") === true;
+        try {
+          const response = await ctx.client.session.messages({ path: { id: sessionID } });
+          return response.data?.every(({ info }) => info.role !== "assistant") === true;
+        } catch {
+          return false;
+        }
       },
       restore: async (sessionID: string) => {
         if (
