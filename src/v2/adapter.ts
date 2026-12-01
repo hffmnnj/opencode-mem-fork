@@ -260,9 +260,8 @@ export async function registerV2Adapter(
       }
     }
     const injected = suppressed.has(event.sessionID) ? undefined : contexts.get(event.sessionID);
-    // Cache-stable placement: the complete memory payload rides the outgoing
-    // conversation tail as a transient native user message. The system prefix
-    // stays fixed so memory refreshes never invalidate provider caching.
+    // The transient tail leaves system instructions and persisted messages alone.
+    // New messages or refreshes can change the serialized suffix of a request.
     const currentMessages = (event as { messages?: unknown }).messages;
     if (typeof injected === "string" && injected) {
       const base = Array.isArray(currentMessages) ? withoutMemoryTailMessages(currentMessages) : [];

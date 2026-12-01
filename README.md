@@ -101,8 +101,11 @@ With `@latest` (or a semver range) and `autoUpdate: true` in `opencode-mem.jsonc
 
 The v2 plugin supplies automatic memory context as quoted data at the outgoing
 conversation tail, outside the fixed system prefix. These transient blocks are
-not added to the authored user prompt or stored in the chat transcript. Memory
-and profile updates therefore do not replace the historical prompt prefix.
+not added to authored prompts or stored in the chat transcript. The plugin
+does not replace system instructions or persisted messages. On an assembled
+request, the transient block can move after newer messages or change on refresh,
+so the previously sent tail is not an append-only provider prefix. Cache reuse
+past that boundary depends on the provider; the plugin does not guarantee hits.
 With `chatMessage.injectOn: "first"` (the default), the session's initial context is
 retained across user turns and model steps. With `"always"`, it is refreshed on each
 authored user turn.
