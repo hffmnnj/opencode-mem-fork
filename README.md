@@ -107,6 +107,22 @@ With `chatMessage.injectOn: "first"` (the default), the session's initial contex
 retained across user turns and model steps. With `"always"`, it is refreshed on each
 authored user turn.
 
+The default first-turn recall is lean by design. Each injected memory carries the fact plus its
+`id`, originating `session_id`, `created_at`/`observed_at` dates, `nature` and
+knowledge `kind`, and omits the hybrid score, Jev decision attributes, freshness
+label, source excerpts and code anchors. The block tells the agent to use `search`
+when it needs evidence. The user-profile digest in automatic recall
+is capped at 800 characters and is marked when truncated. Candidates the decision
+model confidently classifies as irrelevant (`jev.choice === "irrelevant"`) are
+dropped before deduplication, so an irrelevant copy cannot hide a relevant one;
+candidates without an assessment still pass the usual scope, session, age and
+similarity filters. A standalone English greeting as the session's opening prompt
+skips the lookup entirely and is still saved as an authored prompt, so the next real
+question builds the first-mode context. Explicit `search`, `"always"` mode, and
+compaction restoration keep the full presentation, including evidence excerpts,
+code anchors and scores. Upgrade between sessions rather than rebuilding a
+continuing session's transient context with a different formatter.
+
 After a host or plugin restart, a resumed session rebuilds its context from the
 current memory store on its next model request, even if no new user prompt arrives.
 The rebuilt context may differ from the original as memories and the profile evolve.

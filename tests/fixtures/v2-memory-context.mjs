@@ -20,12 +20,26 @@ const config = {
 };
 let configured = true;
 let memories = [{ summary: "original project knowledge", createdAt: new Date().toISOString() }];
+let compactionMemories = [];
+let profileDigest = null;
 let failLookup = false;
 let lookupCount = 0;
 const captures = [];
 const queries = [];
 const histories = new Map();
 const titles = new Map();
+// One search-result shape for both the hybrid and the session lookups; optional
+// fields stay absent so production defaults are exercised.
+const toResult = (memory, tag) => ({
+  id: memory.id ?? memory.summary,
+  memory: memory.summary,
+  similarity: memory.similarity ?? 0.73,
+  createdAt: new Date(memory.createdAt).getTime(),
+  containerTag: memory.containerTag ?? tag,
+  ...(memory.sessionId ? { sessionId: memory.sessionId } : {}),
+  ...(memory.metadata ? { metadata: memory.metadata } : {}),
+  ...(memory.jev ? { jev: memory.jev } : {}),
+});
 mock.module(moduleUrl("config"), () => ({
   CONFIG: config,
   initConfig() {},
@@ -41,16 +55,15 @@ mock.module(moduleUrl("services/client"), () => ({
       if (failLookup) throw new Error("fixture lookup failure");
       return {
         success: true,
-        results: memories.map((m) => ({
-          id: m.summary,
-          memory: m.summary,
-          similarity: m.similarity ?? 0.73,
-          createdAt: new Date(m.createdAt).getTime(),
-          metadata: m.metadata,
-          containerTag: m.containerTag ?? tag,
-        })),
+        results: memories.map((memory) => toResult(memory, tag)),
       };
     },
+    searchMemoriesBySessionID: async (sessionID, tag) => ({
+      success: true,
+      results: compactionMemories
+        .filter((memory) => memory.sessionId === sessionID)
+        .map((memory) => toResult(memory, tag)),
+    }),
   },
 }));
 mock.module(moduleUrl("services/tags"), () => ({
@@ -58,6 +71,9 @@ mock.module(moduleUrl("services/tags"), () => ({
     project: { tag: "fixture-project" },
     user: { userEmail: "fixture-user" },
   }),
+}));
+mock.module(moduleUrl("services/user-profile/profile-context"), () => ({
+  getUserProfileContext: async () => profileDigest,
 }));
 const { selectContextMemories, formatContextForPrompt: realFormatContext } = await import(
   moduleUrl("services/context")
@@ -309,6 +325,171 @@ memories = [
 ];
 await host.prompt("packing", "pack complete memories", "msg-packing");
 output.packing = await host.context("packing");
+// Lean automatic recall: drive the real formatter through the plugin/V2 path.
+// The fixed dates below are deliberate, so drop the one-day age window.
+delete config.chatMessage.maxAgeDays;
+config.chatMessage.maxMemories = 3;
+config.chatMessage.maxContextChars = 12000;
+config.injectProfile = true;
+profileDigest = "profile fact: prefers small reviewable commits " + "p".repeat(1200);
+const leanEvidence = [{ messageId: "msg-source", role: "user", quote: "raw quote from history" }];
+const leanAnchors = [
+  {
+    path: "ops/runbook.md",
+    line: 12,
+    sha: "a".repeat(40),
+    verifiedAt: "2026-01-02T03:04:05.000Z",
+    quote: "anchor quote line",
+  },
+];
+memories = [
+  {
+    id: "relevant-fact",
+    summary: "deployment runbook lives in ops/runbook.md",
+    similarity: 0.91,
+    createdAt: "2026-11-30T12:00:00.000Z",
+    metadata: {
+      sessionID: "origin-session",
+      observedAt: 1700000000000,
+      source: "auto-capture",
+      captureVersion: 2,
+      memoryKind: "procedure",
+      evidence: leanEvidence,
+      codeAnchors: leanAnchors,
+    },
+    jev: { model: "fixture-jev", choice: "relevant", probabilities: { relevant: 0.9 } },
+  },
+  {
+    id: "irrelevant-noise",
+    summary: "assessed irrelevant noise",
+    similarity: 0.95,
+    createdAt: "2026-11-30T12:00:00.000Z",
+    jev: { model: "fixture-jev", choice: "irrelevant", probabilities: { relevant: 0.02 } },
+  },
+  {
+    // Earlier copy of the surviving fact: filtering must precede dedup, or this
+    // confidently irrelevant duplicate would hide the relevant one below.
+    id: "irrelevant-duplicate",
+    summary: "duplicate content fact",
+    similarity: 0.87,
+    createdAt: "2026-11-30T12:00:00.000Z",
+    jev: { model: "fixture-jev", choice: "irrelevant", probabilities: { relevant: 0.05 } },
+  },
+  {
+    id: "relevant-duplicate",
+    summary: "Duplicate Content Fact",
+    similarity: 0.86,
+    createdAt: "2026-11-30T12:00:00.000Z",
+    jev: { model: "fixture-jev", choice: "relevant", probabilities: { relevant: 0.8 } },
+  },
+  {
+    // Deliberately ahead of the unassessed survivor: ignoring the similarity
+    // threshold would push "unassessed teammate note" past the count cap.
+    id: "unassessed-below",
+    summary: "below threshold fact",
+    similarity: 0.3,
+    createdAt: "2026-11-30T12:00:00.000Z",
+  },
+  {
+    id: "unassessed-above",
+    summary: "unassessed teammate note",
+    similarity: 0.7,
+    createdAt: "2026-11-30T12:00:00.000Z",
+  },
+];
+await host.prompt("lean", "where is the deployment runbook?", "msg-lean-1");
+output.leanRecall = await host.context("lean");
+config.injectProfile = false;
+profileDigest = null;
+// A greeting skips automatic recall but is still an authored prompt. The cache
+// must stay empty so the next meaningful query populates first mode.
+memories = [
+  {
+    id: "greeting-fact",
+    summary: "deployment runbook lives in ops/runbook.md",
+    similarity: 0.9,
+    createdAt: "2026-11-30T12:00:00.000Z",
+  },
+];
+const lookupsBeforeGreeting = lookupCount;
+await host.prompt("greeting", "Hello!", "msg-greet-1");
+output.greetingContext = await host.context("greeting");
+output.greetingLookups = lookupCount - lookupsBeforeGreeting;
+output.greetingCapture = captures.find(([, messageID]) => messageID === "msg-greet-1")?.[3] ?? null;
+await host.prompt("greeting", "where is the deployment runbook?", "msg-greet-2");
+output.greetingRecall = await host.context("greeting");
+output.greetingQueryFound = queries.some(
+  (entry) => entry.query === "where is the deployment runbook?"
+);
+output.helloQueries = queries.filter((entry) => entry.query === "Hello!").length;
+const lookupsBeforeLaterGreeting = lookupCount;
+await host.prompt("greeting", "Good morning!", "msg-greet-3");
+output.laterGreetingRecall = await host.context("greeting");
+output.laterGreetingLookups = lookupCount - lookupsBeforeLaterGreeting;
+const savedMemories = memories;
+memories = [];
+await host.prompt("empty-first", "find something unmatched", "msg-empty-first");
+memories = savedMemories;
+const lookupsBeforeEmptyGreeting = lookupCount;
+await host.prompt("empty-first", "Hello!", "msg-empty-greet");
+output.emptyGreetingContext = await host.context("empty-first");
+output.emptyGreetingLookups = lookupCount - lookupsBeforeEmptyGreeting;
+// Explicit search keeps the evidence payload the lean recall block omits.
+memories = [
+  {
+    id: "explicit-evidence",
+    summary: "explicit search evidence fact",
+    similarity: 0.88,
+    createdAt: "2026-11-30T12:00:00.000Z",
+    metadata: {
+      observedAt: 1700000000000,
+      source: "auto-capture",
+      captureVersion: 2,
+      memoryKind: "procedure",
+      evidence: leanEvidence,
+      codeAnchors: leanAnchors,
+    },
+    jev: { model: "fixture-jev", choice: "relevant", probabilities: { relevant: 0.8 } },
+  },
+];
+output.leanSearch = JSON.parse(
+  await plugin.tool.memory.execute({ mode: "search", query: "explicit search evidence", limit: 1 })
+);
+// Compaction restoration is explicit retrieval too: full presentation with evidence.
+config.compaction.enabled = true;
+memories = [];
+histories.set("restored-evidence", [
+  { info: { role: "user" }, parts: [{ type: "text", text: "restore the deployment procedure" }] },
+]);
+compactionMemories = [
+  {
+    id: "restored-procedure",
+    summary: "restored deployment procedure fact",
+    similarity: 0.05,
+    sessionId: "restored-evidence",
+    createdAt: "2026-11-30T12:00:00.000Z",
+    metadata: {
+      sessionID: "restored-evidence",
+      observedAt: 1700000000000,
+      source: "auto-capture",
+      captureVersion: 2,
+      memoryKind: "procedure",
+      evidence: [{ messageId: "msg-restored-source", role: "user", quote: "restored raw quote" }],
+      codeAnchors: [
+        {
+          path: "ops/runbook.md",
+          line: 34,
+          sha: "b".repeat(40),
+          verifiedAt: "2026-01-02T03:04:05.000Z",
+          quote: "restored anchor quote",
+        },
+      ],
+    },
+    jev: { model: "fixture-jev", choice: "relevant", probabilities: { relevant: 0.8 } },
+  },
+];
+output.restoredEvidence = await plugin.memoryContext.restore("restored-evidence");
+config.compaction.enabled = false;
 await host.cleanup();
 await plugin.dispose();
 console.log(JSON.stringify(output));

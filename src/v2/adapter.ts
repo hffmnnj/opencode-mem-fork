@@ -10,6 +10,7 @@ import { createMemoryTailMessage, withoutMemoryTailMessages } from "./transient-
 interface MemoryContextHooks {
   enabled(): boolean;
   refreshOnPrompt(): boolean;
+  deferPrompt?(sessionID: string, text: string): Promise<boolean>;
   /** Opaque, non-secret retrieval configuration identity; never persisted. */
   cacheKey?(): string;
   capturePrompt(
@@ -187,6 +188,14 @@ export async function registerV2Adapter(
         if (!captured) {
           suppressed.add(event.sessionID);
           return;
+        }
+        if (!contexts.has(event.sessionID) && memoryContext.deferPrompt) {
+          const defer = await memoryContext.deferPrompt(event.sessionID, original.text);
+          if (messageIDs.get(event.sessionID) !== event.messageID) return;
+          if (defer) {
+            suppressed.add(event.sessionID);
+            return;
+          }
         }
         suppressed.delete(event.sessionID);
         const generation = synchronizeContextConfiguration();

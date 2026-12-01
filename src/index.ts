@@ -728,9 +728,11 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
   const loadMemoryContext = async (
     sessionID: string,
     prompt?: string,
-    restored: readonly SearchResult[] = []
+    restored?: readonly SearchResult[]
   ): Promise<string> => {
     if (CONFIG.chatMessage.maxContextChars === 0) return "";
+    const automaticRecall = restored === undefined && CONFIG.chatMessage.injectOn !== "always";
+    const previous = restored ?? [];
     let text = prompt;
     if (text === undefined) {
       // Reloads recover the most recent real user input, never a synthetic
@@ -769,10 +771,10 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
       stripMemoryContextBlocks(authored.map((p) => p.text).join("\n"))
     ).trim();
     if (!query || isRestoredMemoryPromptMessage(query) || isStructuredSummaryPromptMessage(query)) {
-      return restored.length > 0
+      return previous.length > 0
         ? formatContextForPrompt(
             null,
-            { results: restored },
+            { results: previous },
             {
               maxContextChars: CONFIG.chatMessage.maxContextChars,
               maxMemories: CONFIG.compaction.memoryLimit,
@@ -792,7 +794,9 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
         includeHistorical: false,
       }
     );
-    const candidates = result.success ? result.results : [];
+    const candidates = result.success
+      ? result.results.filter((entry) => !automaticRecall || entry.jev?.choice !== "irrelevant")
+      : [];
     const results = selectContextMemories(candidates, {
       containerTag: tags.project.tag,
       sessionID,
@@ -806,13 +810,14 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
       tags.user.userEmail || null,
       {
         results: [
-          ...restored,
-          ...results.filter((entry) => !restored.some((r) => r.id === entry.id)),
+          ...previous,
+          ...results.filter((entry) => !previous.some((r) => r.id === entry.id)),
         ],
       },
       {
         maxContextChars: CONFIG.chatMessage.maxContextChars,
-        maxMemories: (CONFIG.chatMessage.maxMemories ?? 3) + restored.length,
+        maxMemories: (CONFIG.chatMessage.maxMemories ?? 3) + previous.length,
+        presentation: automaticRecall ? "recall" : "full",
       }
     );
   };
@@ -872,6 +877,20 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
       enabled: () =>
         isConfigured() && CONFIG.chatMessage.enabled && CONFIG.chatMessage.maxContextChars !== 0,
       refreshOnPrompt: () => CONFIG.chatMessage.injectOn === "always",
+      deferPrompt: async (sessionID: string, text: string) => {
+        if (
+          CONFIG.chatMessage.injectOn === "always" ||
+          !/^(?:hi|hey|hello|good morning|good afternoon|good evening)[.!?]*$/i.test(text.trim())
+        ) {
+          return false;
+        }
+        try {
+          const response = await ctx.client.session.messages({ path: { id: sessionID } });
+          return response.data?.every(({ info }) => info.role !== "assistant") === true;
+        } catch {
+          return false;
+        }
+      },
       restore: async (sessionID: string) => {
         if (
           !isConfigured() ||
